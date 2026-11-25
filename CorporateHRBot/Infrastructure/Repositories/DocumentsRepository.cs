@@ -1,5 +1,6 @@
 ﻿using CorporateHRBot.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.OpenApi.Services;
 
 namespace CorporateHRBot.Infrastructure.Repositories;
 
@@ -13,6 +14,9 @@ public interface IDocumentsRepository
 
 public sealed class DocumentsRepository : IDocumentsRepository
 {
+    private const int RetrievalCandidatesMultiplier = 10;
+    private const int ReciprocalRankFusionConstant = 60;
+
     private readonly HrRagDbContext _dbContext;
     
     private static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
@@ -55,29 +59,87 @@ public sealed class DocumentsRepository : IDocumentsRepository
             .AsNoTracking()
             .ToListAsync();
         var keywords = ExtractKeywords(query);
+        int candidateCount = Math.Max(topK * RetrievalCandidatesMultiplier, topK);
 
-        var rankedChunks = allChunks
-            .Select(chunk =>
-            {
-                float vectorScore = CosineSimilarity(chunk.Embedding, queryEmbeddings);
-                float keywordScore = CalculateKeywordScore(chunk, keywords);
-                float hybridScore = vectorScore * 0.7f + keywordScore * 0.3f;
-
-                return new
-                {
-                    Chunk = chunk,
-                    VectorScore = vectorScore,
-                    KeywordScore = keywordScore,
-                    Score = hybridScore
-                };
-            })
-            .Where(x => x.VectorScore > 0.25f || x.KeywordScore > 0)
+        var vectorResults = allChunks
+            .Select(chunk => new SearchResult(
+                chunk,
+                CosineSimilarity(chunk.Embedding, queryEmbeddings)))
+            .Where(x => x.Score > 0.25f)
             .OrderByDescending(x => x.Score)
-            .Take(topK)
-            .Select(x => x.Chunk)
+            .Take(candidateCount)
             .ToList();
 
-        return rankedChunks;
+        var keywordResults = allChunks
+            .Select(chunk => new SearchResult(
+                chunk,
+                CalculateKeywordScore(chunk, keywords)))
+            .Where(x => x.Score > 0f)
+            .OrderByDescending(x => x.Score)
+            .Take(candidateCount)
+            .ToList();
+
+        var mergedResults = MergeByReciprocalRankFusion(vectorResults, keywordResults);
+
+        return mergedResults
+                .OrderByDescending(x => x.Score)
+                .Take(topK)
+                .Select(x => x.Chunk)
+                .ToList();
+    }
+
+    private static List<SearchResult> MergeByReciprocalRankFusion(
+    IReadOnlyList<SearchResult> vectorResults,
+    IReadOnlyList<SearchResult> keywordResults)
+    {
+        var mergedScores = new Dictionary<int, SearchResult>();
+
+        for (int index = 0; index < vectorResults.Count; index++)
+        {
+            SearchResult result = vectorResults[index];
+
+            int rank = index + 1;
+
+            float rrfScore = 1f / (ReciprocalRankFusionConstant + rank);
+
+            AddRrfScore(
+                mergedScores,
+                result.Chunk,
+                rrfScore);
+        }
+
+        for (int index = 0; index < keywordResults.Count; index++)
+        {
+            SearchResult result = keywordResults[index];
+
+            int rank = index + 1;
+
+            float rrfScore = 1f / (ReciprocalRankFusionConstant + rank);
+
+            AddRrfScore(
+                mergedScores,
+                result.Chunk,
+                rrfScore);
+        }
+
+        return mergedScores.Values.ToList();
+    }
+
+    private static void AddRrfScore(Dictionary<int, SearchResult> mergedScores, DocumentChunkEntity chunk, float rrfScore)
+    {
+        if (mergedScores.TryGetValue(chunk.ChunkIndex, out SearchResult? existing))
+        {
+            mergedScores[chunk.ChunkIndex] = existing with
+            {
+                Score = existing.Score + rrfScore
+            };
+
+            return;
+        }
+
+        mergedScores[chunk.ChunkIndex] = new SearchResult(
+            chunk,
+            rrfScore);
     }
 
     private static float CalculateKeywordScore(DocumentChunkEntity chunk, IReadOnlyCollection<string> keywords)
@@ -148,3 +210,5 @@ public sealed class DocumentsRepository : IDocumentsRepository
             .ToArray();
     }
 }
+
+public record SearchResult(DocumentChunkEntity Chunk, float Score);
