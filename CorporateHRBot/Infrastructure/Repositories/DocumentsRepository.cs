@@ -1,6 +1,6 @@
 ﻿using CorporateHRBot.Entities;
+using Microsoft.Data.SqlTypes;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.OpenApi.Services;
 
 namespace CorporateHRBot.Infrastructure.Repositories;
 
@@ -60,21 +60,24 @@ public sealed class DocumentsRepository : IDocumentsRepository
             .ToListAsync();
         var keywords = ExtractKeywords(query);
         int candidateCount = Math.Max(topK * RetrievalCandidatesMultiplier, topK);
+        var queryVector = new SqlVector<float>(queryEmbeddings);
 
-        var vectorResults = allChunks
-            .Select(chunk => new SearchResult(
-                chunk,
-                CosineSimilarity(chunk.Embedding, queryEmbeddings)))
-            .Where(x => x.Score > 0.25f)
+        var vectorResults = await _dbContext.DocumentChunks
+            .AsNoTracking()
+            .Where(x => x.Embeddings != null)
+            .Select(x => new SearchResult(x, EF.Functions.VectorDistance(
+                "cosine",
+                x.Embeddings.Value,
+                queryVector)))
             .OrderByDescending(x => x.Score)
             .Take(candidateCount)
-            .ToList();
+            .ToListAsync();
 
         var keywordResults = allChunks
             .Select(chunk => new SearchResult(
                 chunk,
                 CalculateKeywordScore(chunk, keywords)))
-            .Where(x => x.Score > 0f)
+            .Where(x => x.Score > 0.25f)
             .OrderByDescending(x => x.Score)
             .Take(candidateCount)
             .ToList();
@@ -142,7 +145,7 @@ public sealed class DocumentsRepository : IDocumentsRepository
             rrfScore);
     }
 
-    private static float CalculateKeywordScore(DocumentChunkEntity chunk, IReadOnlyCollection<string> keywords)
+    private static double CalculateKeywordScore(DocumentChunkEntity chunk, IReadOnlyCollection<string> keywords)
     {
         if (keywords.Count == 0)
         {
@@ -152,7 +155,7 @@ public sealed class DocumentsRepository : IDocumentsRepository
         string content = chunk.Content.ToLowerInvariant();
         string fileName = chunk.FileName.ToLowerInvariant();
 
-        var totalScore = 0f;
+        var totalScore = 0d;
 
         foreach (string keyword in keywords)
         {
@@ -166,34 +169,20 @@ public sealed class DocumentsRepository : IDocumentsRepository
 
             if (existsInContent)
             {
-                totalScore += 1.0f;
+                totalScore += 1.0;
             }
 
             if (existsInFileName)
             {
-                totalScore += 1.5f;
+                totalScore += 1.5;
             }
         }
 
-        float maxPossibleScore = keywords.Count * 2.5f;
+        var maxPossibleScore = keywords.Count * 2.5;
 
         return maxPossibleScore == 0
             ? 0
-            : MathF.Min(totalScore / maxPossibleScore, 1.0f);
-    }
-
-    private static float CosineSimilarity(float[] vecA, float[] vecB)
-    {
-        if (vecA.Length != vecB.Length || vecA.Length == 0) return 0;
-
-        float dotProduct = 0, normA = 0, normB = 0;
-        for (int i = 0; i < vecA.Length; i++)
-        {
-            dotProduct += vecA[i] * vecB[i];
-            normA += vecA[i] * vecA[i];
-            normB += vecB[i] * vecB[i];
-        }
-        return (normA == 0 || normB == 0) ? 0 : dotProduct / (MathF.Sqrt(normA) * MathF.Sqrt(normB));
+            : Math.Min(totalScore / maxPossibleScore, 1.0);
     }
 
     private static string[] ExtractKeywords(string query)
@@ -211,4 +200,4 @@ public sealed class DocumentsRepository : IDocumentsRepository
     }
 }
 
-public record SearchResult(DocumentChunkEntity Chunk, float Score);
+public record SearchResult(DocumentChunkEntity Chunk, double Score);

@@ -3,6 +3,7 @@ using CorporateHRBot.Entities;
 using CorporateHRBot.Infrastructure;
 using CorporateHRBot.Infrastructure.Repositories;
 using CorporateHRBot.Options;
+using Microsoft.Data.SqlTypes;
 using Microsoft.Extensions.Options;
 using OpenAI.Chat;
 
@@ -75,7 +76,7 @@ public sealed class HrRagService : IHrRagService
                 FileName = fileName,
                 ChunkIndex = i,
                 Content = chunks[i],
-                Embedding = vectorValues
+                Embeddings = new SqlVector<float>(vectorValues)
             });
         }
 

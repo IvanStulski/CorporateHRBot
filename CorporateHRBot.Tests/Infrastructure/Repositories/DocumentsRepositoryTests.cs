@@ -283,7 +283,7 @@ public sealed class DocumentsRepositoryTests
             FileName = fileName,
             ChunkIndex = chunkIndex,
             Content = content,
-            Embedding = embedding
+            Embeddings = new Microsoft.Data.SqlTypes.SqlVector<float>(embedding)
         };
     }
 }
