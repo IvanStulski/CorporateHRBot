@@ -21,11 +21,26 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Host.UseSerilog();
 var keyVaultUri = builder.Configuration["KeyVault:VaultUri"];
 
+
 if (!string.IsNullOrWhiteSpace(keyVaultUri))
 {
+    DefaultAzureCredential credential;
+
+    if (builder.Environment.IsDevelopment())
+    {
+        credential = new DefaultAzureCredential(
+            new DefaultAzureCredentialOptions
+            {
+                ExcludeManagedIdentityCredential = true
+            });
+    }
+    else
+    {
+        credential = new DefaultAzureCredential();
+    }
     builder.Configuration.AddAzureKeyVault(
         new Uri(keyVaultUri),
-        new DefaultAzureCredential());
+        credential);
 }
 
 builder.Services.AddControllers();
