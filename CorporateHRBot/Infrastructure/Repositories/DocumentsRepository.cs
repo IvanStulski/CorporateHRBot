@@ -1,6 +1,7 @@
 ﻿using CorporateHRBot.Entities;
 using Microsoft.Data.SqlTypes;
 using Microsoft.EntityFrameworkCore;
+using static Microsoft.EntityFrameworkCore.DbLoggerCategory;
 
 namespace CorporateHRBot.Infrastructure.Repositories;
 
@@ -55,32 +56,10 @@ public sealed class DocumentsRepository : IDocumentsRepository
 
     public async Task<List<DocumentChunkEntity>> GetChunksByQueryAsync(string query, int topK, float[] queryEmbeddings)
     {
-        var allChunks = await _dbContext.DocumentChunks
-            .AsNoTracking()
-            .ToListAsync();
-        var keywords = ExtractKeywords(query);
         int candidateCount = Math.Max(topK * RetrievalCandidatesMultiplier, topK);
-        var queryVector = new SqlVector<float>(queryEmbeddings);
-
-        var vectorResults = await _dbContext.DocumentChunks
-            .AsNoTracking()
-            .Where(x => x.Embeddings != null)
-            .Select(x => new SearchResult(x, EF.Functions.VectorDistance(
-                "cosine",
-                x.Embeddings.Value,
-                queryVector)))
-            .OrderByDescending(x => x.Score)
-            .Take(candidateCount)
-            .ToListAsync();
-
-        var keywordResults = allChunks
-            .Select(chunk => new SearchResult(
-                chunk,
-                CalculateKeywordScore(chunk, keywords)))
-            .Where(x => x.Score > 0.25f)
-            .OrderByDescending(x => x.Score)
-            .Take(candidateCount)
-            .ToList();
+        
+        var vectorResults = await SearchByVectorAsync(query, candidateCount, queryEmbeddings);
+        var keywordResults = await SearchByKeywordsAsync(query, candidateCount);
 
         var mergedResults = MergeByReciprocalRankFusion(vectorResults, keywordResults);
 
@@ -145,44 +124,72 @@ public sealed class DocumentsRepository : IDocumentsRepository
             rrfScore);
     }
 
-    private static double CalculateKeywordScore(DocumentChunkEntity chunk, IReadOnlyCollection<string> keywords)
+    private async Task<IReadOnlyList<SearchResult>> SearchByVectorAsync(string query, int topK, float[] queryEmbeddings)
     {
-        if (keywords.Count == 0)
+        var queryVector = new SqlVector<float>(queryEmbeddings);
+
+        return await _dbContext.DocumentChunks
+            .AsNoTracking()
+            .Where(x => x.Embeddings != null)
+            .Select(x => new SearchResult(x, EF.Functions.VectorDistance(
+                "cosine",
+                x.Embeddings.Value,
+                queryVector)))
+            .OrderByDescending(x => x.Score)
+            .Take(topK)
+            .ToListAsync();
+    }
+
+    private async Task<IReadOnlyList<SearchResult>> SearchByKeywordsAsync(string query,int topK)
+    {
+        string fullTextQuery = BuildFullTextQuery(query);
+
+        var lexicalResuls = await _dbContext.LexicalSearchResults
+            .FromSql($"""
+            EXEC dbo.SearchDocumentChunksByKeywords
+                @SearchQuery = {fullTextQuery},
+                @TopK = {topK}
+            """)
+            .AsNoTracking()
+            .ToListAsync();
+
+        var lexicalResultIds = lexicalResuls.Select(x => x.Id).ToArray();
+
+        var lexicalChunks = await _dbContext.DocumentChunks
+            .AsNoTracking()
+            .Where(x => lexicalResultIds.Contains(x.Id))
+            .ToDictionaryAsync(x => x.Id);
+
+        return lexicalResuls
+                .Where(hit => lexicalChunks.ContainsKey(hit.Id))
+                .Select(hit => new SearchResult(
+                    lexicalChunks[hit.Id],
+                    NormalizeFullTextRank(hit.Rank)))
+                .ToList();
+    }
+
+    private static string BuildFullTextQuery(string query)
+    {
+        string[] keywords = ExtractKeywords(query);
+
+        if (keywords.Length == 0)
         {
-            return 0;
+            return string.Empty;
         }
 
-        string content = chunk.Content.ToLowerInvariant();
-        string fileName = chunk.FileName.ToLowerInvariant();
-
-        var totalScore = 0d;
-
-        foreach (string keyword in keywords)
-        {
-            bool existsInContent = content.Contains(
-                keyword,
-                StringComparison.OrdinalIgnoreCase);
-
-            bool existsInFileName = fileName.Contains(
-                keyword,
-                StringComparison.OrdinalIgnoreCase);
-
-            if (existsInContent)
+        return string.Join(
+            " OR ",
+            keywords.Select(keyword =>
             {
-                totalScore += 1.0;
-            }
+                string safeKeyword = keyword.Replace("\"", string.Empty);
 
-            if (existsInFileName)
-            {
-                totalScore += 1.5;
-            }
-        }
+                return $"FORMSOF(INFLECTIONAL, \"{safeKeyword}\")";
+            }));
+    }
 
-        var maxPossibleScore = keywords.Count * 2.5;
-
-        return maxPossibleScore == 0
-            ? 0
-            : Math.Min(totalScore / maxPossibleScore, 1.0);
+    private static float NormalizeFullTextRank(int rank)
+    {
+        return Math.Clamp(rank / 1000f, 0f, 1f);
     }
 
     private static string[] ExtractKeywords(string query)
