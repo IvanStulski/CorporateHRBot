@@ -6,10 +6,10 @@ namespace CorporateHRBot.Infrastructure.Repositories;
 
 public interface IDocumentsRepository
 {
-    Task DeleteDocumentChunksByFileNameAsync(string fileName);
-    Task<List<DocumentChunkEntity>> GetDocumentChunksByFileNameAsync(string fileName);
-    Task<List<DocumentChunkEntity>> GetChunksByQueryAsync(string query, int top, float[] embeddings);
-    Task AddChunksAsync(IEnumerable<DocumentChunkEntity> chunk);
+    Task DeleteDocumentChunksByFileNameAsync(string fileName, CancellationToken cancellationToken);
+    Task<List<DocumentChunkEntity>> GetDocumentChunksByFileNameAsync(string fileName, CancellationToken cancellationToken);
+    Task<List<DocumentChunkEntity>> GetChunksByQueryAsync(string query, int top, float[] embeddings, CancellationToken cancellationToken);
+    Task AddChunksAsync(IEnumerable<DocumentChunkEntity> chunk, CancellationToken cancellationToken);
 }
 
 public sealed class DocumentsRepository : IDocumentsRepository
@@ -45,31 +45,31 @@ public sealed class DocumentsRepository : IDocumentsRepository
         _dbContext = dbContext;
     }
 
-    public async Task AddChunksAsync(IEnumerable<DocumentChunkEntity> chunks)
+    public async Task AddChunksAsync(IEnumerable<DocumentChunkEntity> chunks, CancellationToken cancellationToken)
     {
-        await _dbContext.DocumentChunks.AddRangeAsync(chunks);
+        await _dbContext.DocumentChunks.AddRangeAsync(chunks, cancellationToken);
     }
 
-    public async Task DeleteDocumentChunksByFileNameAsync(string fileName)
+    public async Task DeleteDocumentChunksByFileNameAsync(string fileName, CancellationToken cancellationToken)
     {
         await _dbContext.DocumentChunks
             .Where(x => x.FileName == fileName)
-            .ExecuteDeleteAsync();
+            .ExecuteDeleteAsync(cancellationToken);
     }
 
-    public async Task<List<DocumentChunkEntity>> GetDocumentChunksByFileNameAsync(string fileName)
+    public async Task<List<DocumentChunkEntity>> GetDocumentChunksByFileNameAsync(string fileName, CancellationToken cancellationToken)
     {
         return await _dbContext.DocumentChunks.AsNoTracking()
             .Where(x => x.FileName == fileName)
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
     }
 
-    public async Task<List<DocumentChunkEntity>> GetChunksByQueryAsync(string query, int topK, float[] queryEmbeddings)
+    public async Task<List<DocumentChunkEntity>> GetChunksByQueryAsync(string query, int topK, float[] queryEmbeddings, CancellationToken cancellationToken)
     {
         int candidateCount = Math.Max(topK * RetrievalCandidatesMultiplier, topK);
         
-        var vectorResults = await SearchByVectorAsync(candidateCount, queryEmbeddings);
-        var keywordResults = await SearchByKeywordsAsync(query, candidateCount);
+        var vectorResults = await SearchByVectorAsync(candidateCount, queryEmbeddings, cancellationToken);
+        var keywordResults = await SearchByKeywordsAsync(query, candidateCount, cancellationToken);
 
         var mergedResults = MergeByReciprocalRankFusion(vectorResults, keywordResults);
 
@@ -121,7 +121,7 @@ public sealed class DocumentsRepository : IDocumentsRepository
         }
     }
 
-    private async Task<IReadOnlyList<SearchResult>> SearchByVectorAsync(int topK, float[] queryEmbeddings)
+    private async Task<IReadOnlyList<SearchResult>> SearchByVectorAsync(int topK, float[] queryEmbeddings, CancellationToken cancellationToken)
     {
         var queryVector = new SqlVector<float>(queryEmbeddings);
 
@@ -134,10 +134,10 @@ public sealed class DocumentsRepository : IDocumentsRepository
                 queryVector)))
             .OrderBy(x => x.Score)
             .Take(topK)
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
     }
 
-    private async Task<IReadOnlyList<SearchResult>> SearchByKeywordsAsync(string query,int topK)
+    private async Task<IReadOnlyList<SearchResult>> SearchByKeywordsAsync(string query,int topK, CancellationToken cancellationToken)
     {
         string fullTextQuery = BuildFullTextQuery(query);
 
@@ -153,14 +153,14 @@ public sealed class DocumentsRepository : IDocumentsRepository
                 @TopK = {topK}
             """)
             .AsNoTracking()
-            .ToListAsync();
+            .ToListAsync(cancellationToken);
 
         var lexicalResultIds = lexicalResults.Select(x => x.Id).ToArray();
 
         var lexicalChunks = await _dbContext.DocumentChunks
             .AsNoTracking()
             .Where(x => lexicalResultIds.Contains(x.Id))
-            .ToDictionaryAsync(x => x.Id);
+            .ToDictionaryAsync(x => x.Id, cancellationToken);
 
         return lexicalResults
                 .Where(hit => lexicalChunks.ContainsKey(hit.Id))

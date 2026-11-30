@@ -11,9 +11,9 @@ namespace CorporateHRBot.Services;
 
 public interface IHrRagService
 {
-    public Task SplitDocumentByChunksAsync(string fileName, SplitDocumentIntoChunksRequest request);
+    public Task SplitDocumentByChunksAsync(string fileName, SplitDocumentIntoChunksRequest request, CancellationToken cancellationToken);
 
-    public Task<ChatResponse> GetAnswerAsync(string userQuery);
+    public Task<ChatResponse> GetAnswerAsync(string userQuery, CancellationToken cancellationToken);
 }
 
 public sealed class HrRagService : IHrRagService
@@ -41,7 +41,7 @@ public sealed class HrRagService : IHrRagService
         _azureOpenAIOptions = azureOpenAIOptions;
     }
 
-    public async Task SplitDocumentByChunksAsync(string fileName, SplitDocumentIntoChunksRequest request)
+    public async Task SplitDocumentByChunksAsync(string fileName, SplitDocumentIntoChunksRequest request, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.FullText))
         {
@@ -58,7 +58,7 @@ public sealed class HrRagService : IHrRagService
 
         var dbChunks = new List<DocumentChunkEntity>();
         var embeddingClient = _azureOpenAIClient.GetEmbeddingClient(_azureOpenAIOptions.Value.EmbeddingModel);
-        var embeddingResults = await embeddingClient.GenerateEmbeddingsAsync(chunks);
+        var embeddingResults = await embeddingClient.GenerateEmbeddingsAsync(chunks, cancellationToken: cancellationToken);
 
         if (embeddingResults.Value.Count != chunks.Count)
         {
@@ -82,14 +82,14 @@ public sealed class HrRagService : IHrRagService
 
         await _unitOfWork.CompeteInTransactionAsync(async () =>
         {
-            await _repository.DeleteDocumentChunksByFileNameAsync(fileName);
-            await _repository.AddChunksAsync(dbChunks);
-        });
+            await _repository.DeleteDocumentChunksByFileNameAsync(fileName, cancellationToken);
+            await _repository.AddChunksAsync(dbChunks, cancellationToken);
+        }, cancellationToken);
     }
 
-    public async Task<ChatResponse> GetAnswerAsync(string userQuery)
+    public async Task<ChatResponse> GetAnswerAsync(string userQuery, CancellationToken cancellationToken)
     {
-        var relevantChunks = await SearchRelevantChunksAsync(userQuery, topK: NumberOfRelevantChunks);
+        var relevantChunks = await SearchRelevantChunksAsync(userQuery, topK: NumberOfRelevantChunks, cancellationToken: cancellationToken);
 
         if (relevantChunks.Count == 0)
         {
@@ -98,7 +98,9 @@ public sealed class HrRagService : IHrRagService
 
         string contextText = string.Join("\n---\n", relevantChunks.Select(c => $"[File: {c.FileName}, Part: {c.ChunkIndex}]\n{c.Content}"));
 
-        var systemPrompt = $"{_azureOpenAIOptions.Value.QuestionPromptTemplate}\nDocument context:\n{contextText}";
+        var systemPrompt = 
+            $"{_azureOpenAIOptions.Value.QuestionPromptTemplate}\n" +
+            $"Document context:\n{contextText}";
 
         List<ChatMessage> messages =
         [
@@ -106,8 +108,8 @@ public sealed class HrRagService : IHrRagService
             new UserChatMessage(userQuery)
         ];
 
-        var chatClient = await _modelEvaluatorToolService.GetChatClientByComplexity(userQuery, default);
-        var completion = await chatClient.CompleteChatAsync(messages);
+        var chatClient = await _modelEvaluatorToolService.GetChatClientByComplexity(userQuery, cancellationToken);
+        var completion = await chatClient.CompleteChatAsync(messages, cancellationToken: cancellationToken);
         var answerText = completion.Value.Content[0].Text;
 
         var sources = relevantChunks.Select(c => new SourceReference(c.FileName, c.ChunkIndex));
@@ -130,18 +132,18 @@ public sealed class HrRagService : IHrRagService
 
         return chunks;
     }
-
-    private async Task<List<DocumentChunkEntity>> SearchRelevantChunksAsync(string query, int topK)
+        
+    private async Task<List<DocumentChunkEntity>> SearchRelevantChunksAsync(string query, int topK, CancellationToken cancellationToken)
     {
-        var embeddings = await GetQueryEmbeddings(query);
+        var embeddings = await GetQueryEmbeddings(query, cancellationToken);
 
-        return await _repository.GetChunksByQueryAsync(query, topK, embeddings);
+        return await _repository.GetChunksByQueryAsync(query, topK, embeddings, cancellationToken);
     }
 
-    private async Task<float[]> GetQueryEmbeddings(string query)
+    private async Task<float[]> GetQueryEmbeddings(string query, CancellationToken cancellationToken)
     {
         var embeddingClient = _azureOpenAIClient.GetEmbeddingClient(_azureOpenAIOptions.Value.EmbeddingModel);
-        var queryEmbedding = await embeddingClient.GenerateEmbeddingAsync(query);
+        var queryEmbedding = await embeddingClient.GenerateEmbeddingAsync(query, cancellationToken: cancellationToken);
 
         return queryEmbedding.Value.ToFloats().ToArray();
     }

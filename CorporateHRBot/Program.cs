@@ -2,8 +2,6 @@
 using CorporateHRBot.Extensions;
 using CorporateHRBot.Infrastructure;
 using CorporateHRBot.Infrastructure.Repositories;
-using CorporateHRBot.Options;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
 

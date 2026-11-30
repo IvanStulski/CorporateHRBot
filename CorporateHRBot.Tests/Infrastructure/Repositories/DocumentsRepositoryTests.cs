@@ -50,7 +50,7 @@ public sealed class DocumentsRepositoryTests
         };
 
         // Act
-        await _repository.AddChunksAsync(chunks);
+        await _repository.AddChunksAsync(chunks, default);
         await _dbContext.SaveChangesAsync();
 
         // Assert
@@ -100,7 +100,7 @@ public sealed class DocumentsRepositoryTests
         // Act
         List<DocumentChunkEntity> result =
             await _repository.GetDocumentChunksByFileNameAsync(
-                "vacation-policy.txt");
+                "vacation-policy.txt", default);
 
         // Assert
         Assert.That(result, Has.Count.EqualTo(2));
@@ -125,7 +125,7 @@ public sealed class DocumentsRepositoryTests
         // Act
         List<DocumentChunkEntity> result =
             await _repository.GetDocumentChunksByFileNameAsync(
-                "missing-policy.txt");
+                "missing-policy.txt", default);
 
         // Assert
         Assert.That(result, Is.Empty);
@@ -158,7 +158,7 @@ public sealed class DocumentsRepositoryTests
 
         // Act
         await _repository.DeleteDocumentChunksByFileNameAsync(
-            "remove-me.txt");
+            "remove-me.txt", default);
 
         // Assert
         List<DocumentChunkEntity> remaining = await _dbContext.DocumentChunks
@@ -201,7 +201,8 @@ public sealed class DocumentsRepositoryTests
             await _repository.GetChunksByQueryAsync(
                 "annual vacation leave",
                 topK: 2,
-                queryEmbeddings: queryEmbedding);
+                queryEmbeddings: queryEmbedding,
+                cancellationToken: default);
 
         // Assert
         Assert.That(result, Is.Not.Empty);
@@ -249,7 +250,8 @@ public sealed class DocumentsRepositoryTests
             await _repository.GetChunksByQueryAsync(
                 "vacation leave",
                 topK: 2,
-                queryEmbeddings: [1f, 0f, 0f]);
+                queryEmbeddings: [1f, 0f, 0f],
+                cancellationToken: default);
 
         // Assert
         Assert.That(result, Has.Count.EqualTo(2));
@@ -266,7 +268,8 @@ public sealed class DocumentsRepositoryTests
             await _repository.GetChunksByQueryAsync(
                 "vacation leave",
                 topK: 3,
-                queryEmbeddings: queryEmbedding);
+                queryEmbeddings: queryEmbedding,
+                cancellationToken: default);
 
         // Assert
         Assert.That(result, Is.Empty);

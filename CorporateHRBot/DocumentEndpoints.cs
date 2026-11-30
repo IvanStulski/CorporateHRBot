@@ -63,7 +63,7 @@ public static class DocumentEndpoints
 
         try
         {
-            var info = await hrRagService.GetAnswerAsync(userQuery);
+            var info = await hrRagService.GetAnswerAsync(userQuery, cancellationToken);
 
             return Results.Ok(info);
         }

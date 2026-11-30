@@ -25,7 +25,7 @@ public sealed class HrRagMcpTools
         [Description("Employee question about HR policies.")] string question,
         CancellationToken cancellationToken)
     {
-        var response = await _hrRagService.GetAnswerAsync(question);
+        var response = await _hrRagService.GetAnswerAsync(question, cancellationToken);
 
         return new HrMcpAnswer(
             response.Answer,
