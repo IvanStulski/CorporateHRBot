@@ -75,6 +75,7 @@ public sealed class DocumentsRepository : IDocumentsRepository
 
         return mergedResults
                 .OrderByDescending(x => x.Score)
+                .Where(x => x.Score > 0.25)
                 .Take(topK)
                 .Select(x => x.Chunk)
                 .ToList();

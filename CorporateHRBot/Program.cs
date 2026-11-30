@@ -80,8 +80,8 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+app.UseAuthentication();
 app.UseAuthorization();
-app.UseAntiforgery();
 
 app.MapControllers();
 app.MapDocumentEndpoints();

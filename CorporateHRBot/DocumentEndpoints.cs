@@ -17,7 +17,6 @@ public static class DocumentEndpoints
         group.MapPost("/split", SplitDocumentByChunksAsync)
              .WithName("SplitDocumentByChunks")
              .Accepts<IFormFile>("multipart/form-data")
-             .DisableAntiforgery()
              .Produces(StatusCodes.Status201Created)
              .Produces(StatusCodes.Status400BadRequest)
              .Produces(StatusCodes.Status404NotFound);
