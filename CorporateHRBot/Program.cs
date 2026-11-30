@@ -42,9 +42,11 @@ if (!string.IsNullOrWhiteSpace(keyVaultUri))
 }
 
 builder.Services.AddControllers();
-builder.Services.AddAntiforgery();
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+if (builder.Environment.IsDevelopment())
+{
+    builder.Services.AddSwaggerGen();
+}
 
 builder.Services.AddCustomOptions();
 builder.Services.AddStackExchangeRedisCache(options =>

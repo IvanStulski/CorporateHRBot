@@ -76,7 +76,7 @@ public sealed class ModelEvaluatorToolService : IModelEvaluatorToolService
         }
         catch (Exception exception)
         {
-            _logger.LogWarning($"Redis does't works at time {DateTime.UtcNow}. Input: {input}. {exception.Message}");
+            _logger.LogWarning("Redis does't works at time {Timestamp}. Input: {input}. {exception}", DateTime.UtcNow, input, exception.Message);
         }
 
         var chatClient = _azureOpenAIClient.GetChatClient(
@@ -159,7 +159,7 @@ public sealed class ModelEvaluatorToolService : IModelEvaluatorToolService
         }
         catch (Exception exception)
         {
-            _logger.LogWarning($"Problem with Redis or AI tools encountered at time. Input: {input}. {exception.Message}");
+            _logger.LogWarning("Problem with Redis or AI tools encountered at time. Input: {input}. {exception}", input, exception.Message);
             return Complexity.Middle;
         }
     }
@@ -187,7 +187,7 @@ public sealed class ModelEvaluatorToolService : IModelEvaluatorToolService
         }
         catch (Exception exception)
         {
-            _logger.LogWarning($"Problem with Redis or AI tools encountered at time. Input: {prompt}. {exception.Message}");
+            _logger.LogWarning("Problem with Redis or AI tools encountered at time. Input: {prompt}. {exception}", prompt, exception.Message);
         }
 
         return complexity;
@@ -261,7 +261,7 @@ public sealed class ModelEvaluatorToolService : IModelEvaluatorToolService
         }
         catch (Exception exception)
         {
-            _logger.LogWarning($"Problem with Redis or AI tools encountered at time. Input: {prompt}. {exception.Message}");
+            _logger.LogWarning("Problem with Redis or AI tools encountered at time. Input: {prompt}. {exception}", prompt, exception.Message);
             return Complexity.Middle;
         }
     }
