@@ -1,7 +1,6 @@
 ﻿using CorporateHRBot.Entities;
 using Microsoft.Data.SqlTypes;
 using Microsoft.EntityFrameworkCore;
-using static Microsoft.EntityFrameworkCore.DbLoggerCategory;
 
 namespace CorporateHRBot.Infrastructure.Repositories;
 
@@ -22,12 +21,23 @@ public sealed class DocumentsRepository : IDocumentsRepository
     
     private static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
     {
+        // Russian
         "и", "в", "во", "на", "с", "со", "по", "к", "ко",
         "о", "об", "от", "до", "за", "из", "у", "а", "но",
         "или", "не", "ли", "что", "как", "если", "это",
         "мне", "мой", "моя", "мои", "для", "про", "при",
         "есть", "будет", "быть", "можно", "нужно", "хочу",
-        "какой", "какая", "какие", "сколько" 
+        "какой", "какая", "какие", "сколько",
+
+        // English
+        "a", "an", "the", "and", "or", "but",
+        "is", "are", "was", "were", "be", "been",
+        "to", "of", "in", "on", "at", "for", "from",
+        "with", "by", "as", "into", "about",
+        "what", "where", "when", "why", "who", "how",
+        "can", "could", "should", "would",
+        "do", "does", "did",
+        "this", "that", "these", "those"
     };
 
     public DocumentsRepository(HrRagDbContext dbContext)
@@ -58,7 +68,7 @@ public sealed class DocumentsRepository : IDocumentsRepository
     {
         int candidateCount = Math.Max(topK * RetrievalCandidatesMultiplier, topK);
         
-        var vectorResults = await SearchByVectorAsync(query, candidateCount, queryEmbeddings);
+        var vectorResults = await SearchByVectorAsync(candidateCount, queryEmbeddings);
         var keywordResults = await SearchByKeywordsAsync(query, candidateCount);
 
         var mergedResults = MergeByReciprocalRankFusion(vectorResults, keywordResults);
@@ -74,57 +84,44 @@ public sealed class DocumentsRepository : IDocumentsRepository
     IReadOnlyList<SearchResult> vectorResults,
     IReadOnlyList<SearchResult> keywordResults)
     {
-        var mergedScores = new Dictionary<int, SearchResult>();
+        var mergedScores = new Dictionary<Guid, SearchResult>();
 
-        for (int index = 0; index < vectorResults.Count; index++)
-        {
-            SearchResult result = vectorResults[index];
-
-            int rank = index + 1;
-
-            float rrfScore = 1f / (ReciprocalRankFusionConstant + rank);
-
-            AddRrfScore(
-                mergedScores,
-                result.Chunk,
-                rrfScore);
-        }
-
-        for (int index = 0; index < keywordResults.Count; index++)
-        {
-            SearchResult result = keywordResults[index];
-
-            int rank = index + 1;
-
-            float rrfScore = 1f / (ReciprocalRankFusionConstant + rank);
-
-            AddRrfScore(
-                mergedScores,
-                result.Chunk,
-                rrfScore);
-        }
+        AddResultsToRrfScore(mergedScores, vectorResults);
+        AddResultsToRrfScore(mergedScores, keywordResults);
 
         return mergedScores.Values.ToList();
     }
 
-    private static void AddRrfScore(Dictionary<int, SearchResult> mergedScores, DocumentChunkEntity chunk, float rrfScore)
+    private static void AddResultsToRrfScore(Dictionary<Guid, SearchResult> mergedScores, IReadOnlyList<SearchResult> results)
     {
-        if (mergedScores.TryGetValue(chunk.ChunkIndex, out SearchResult? existing))
+        for (int index = 0; index < results.Count; index++)
         {
-            mergedScores[chunk.ChunkIndex] = existing with
+            SearchResult result = results[index];
+
+            int rank = index + 1;
+
+            double rrfScore = 1d /
+                (ReciprocalRankFusionConstant + rank);
+
+            Guid chunkId = result.Chunk.Id;
+
+            if (mergedScores.TryGetValue(chunkId, out SearchResult? existing))
             {
-                Score = existing.Score + rrfScore
-            };
-
-            return;
+                mergedScores[chunkId] = existing with
+                {
+                    Score = existing.Score + rrfScore
+                };
+            }
+            else
+            {
+                mergedScores[chunkId] = new SearchResult(
+                    result.Chunk,
+                    rrfScore);
+            }
         }
-
-        mergedScores[chunk.ChunkIndex] = new SearchResult(
-            chunk,
-            rrfScore);
     }
 
-    private async Task<IReadOnlyList<SearchResult>> SearchByVectorAsync(string query, int topK, float[] queryEmbeddings)
+    private async Task<IReadOnlyList<SearchResult>> SearchByVectorAsync(int topK, float[] queryEmbeddings)
     {
         var queryVector = new SqlVector<float>(queryEmbeddings);
 
@@ -135,7 +132,7 @@ public sealed class DocumentsRepository : IDocumentsRepository
                 "cosine",
                 x.Embeddings.Value,
                 queryVector)))
-            .OrderByDescending(x => x.Score)
+            .OrderBy(x => x.Score)
             .Take(topK)
             .ToListAsync();
     }
@@ -144,7 +141,12 @@ public sealed class DocumentsRepository : IDocumentsRepository
     {
         string fullTextQuery = BuildFullTextQuery(query);
 
-        var lexicalResuls = await _dbContext.LexicalSearchResults
+        if (string.IsNullOrWhiteSpace(fullTextQuery))
+        {
+            return [];
+        }
+
+        var lexicalResults = await _dbContext.LexicalSearchResults
             .FromSql($"""
             EXEC dbo.SearchDocumentChunksByKeywords
                 @SearchQuery = {fullTextQuery},
@@ -153,18 +155,18 @@ public sealed class DocumentsRepository : IDocumentsRepository
             .AsNoTracking()
             .ToListAsync();
 
-        var lexicalResultIds = lexicalResuls.Select(x => x.Id).ToArray();
+        var lexicalResultIds = lexicalResults.Select(x => x.Id).ToArray();
 
         var lexicalChunks = await _dbContext.DocumentChunks
             .AsNoTracking()
             .Where(x => lexicalResultIds.Contains(x.Id))
             .ToDictionaryAsync(x => x.Id);
 
-        return lexicalResuls
+        return lexicalResults
                 .Where(hit => lexicalChunks.ContainsKey(hit.Id))
                 .Select(hit => new SearchResult(
                     lexicalChunks[hit.Id],
-                    NormalizeFullTextRank(hit.Rank)))
+                    hit.Rank))
                 .ToList();
     }
 
@@ -185,11 +187,6 @@ public sealed class DocumentsRepository : IDocumentsRepository
 
                 return $"FORMSOF(INFLECTIONAL, \"{safeKeyword}\")";
             }));
-    }
-
-    private static float NormalizeFullTextRank(int rank)
-    {
-        return Math.Clamp(rank / 1000f, 0f, 1f);
     }
 
     private static string[] ExtractKeywords(string query)
