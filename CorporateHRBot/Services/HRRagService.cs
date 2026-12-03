@@ -26,19 +26,22 @@ public sealed class HrRagService : IHrRagService
     private readonly AzureOpenAIClient _azureOpenAIClient;
     private readonly IModelEvaluatorToolService _modelEvaluatorToolService;
     private readonly IOptions<AIRequestsOptions> _azureOpenAIOptions;
+    private readonly IResilientChatClientExecutor _resilientChatClientExecutor;
 
     public HrRagService(
         IDocumentsRepository repository,
         AzureOpenAIClient azureOpenAIClient,
         IUnitOfWork unitOfWork,
         IModelEvaluatorToolService modelEvaluatorToolService,
-        IOptions<AIRequestsOptions> azureOpenAIOptions)
+        IOptions<AIRequestsOptions> azureOpenAIOptions,
+        IResilientChatClientExecutor resilientChatClientExecutor)
     {
         _unitOfWork = unitOfWork;
         _repository = repository;
         _azureOpenAIClient = azureOpenAIClient;
         _modelEvaluatorToolService = modelEvaluatorToolService;
         _azureOpenAIOptions = azureOpenAIOptions;
+        _resilientChatClientExecutor = resilientChatClientExecutor;
     }
 
     public async Task SplitDocumentByChunksAsync(string fileName, SplitDocumentIntoChunksRequest request, CancellationToken cancellationToken)
@@ -108,8 +111,11 @@ public sealed class HrRagService : IHrRagService
             new UserChatMessage(userQuery)
         ];
 
-        var chatClient = await _modelEvaluatorToolService.GetChatClientByComplexity(userQuery, cancellationToken);
-        var completion = await chatClient.CompleteChatAsync(messages, cancellationToken: cancellationToken);
+        var deploymentName = await _modelEvaluatorToolService.GetDeploymentNameByComplexity(userQuery, cancellationToken);
+        var completion = await _resilientChatClientExecutor.CompleteChatAsync(
+            deploymentName,
+            messages,
+            cancellationToken: cancellationToken);
         var answerText = completion.Value.Content[0].Text;
 
         var sources = relevantChunks.Select(c => new SourceReference(c.FileName, c.ChunkIndex));

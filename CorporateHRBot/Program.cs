@@ -1,8 +1,10 @@
 ﻿using Azure.Identity;
 using CorporateHRBot.Extensions;
+using CorporateHRBot.Helpers;
 using CorporateHRBot.Infrastructure;
 using CorporateHRBot.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Distributed;
 using Serilog;
 
 Log.Logger = new LoggerConfiguration()
@@ -49,24 +51,13 @@ if (builder.Environment.IsDevelopment())
 }
 
 builder.Services.AddCustomOptions();
-builder.Services.AddStackExchangeRedisCache(options =>
-{
-    var redisSection = builder.Configuration.GetSection("Redis");
-
-    options.Configuration = redisSection["Endpoint"]
-        ?? throw new InvalidOperationException("Redis:ConnectionString is missing.");
-
-    options.InstanceName = redisSection["Name"]
-        ?? "CorporateHRBot:";
-});
-
 builder.Services.AddDbContext<HrRagDbContext>(options =>
 {
     var connection = builder.Configuration["HRDbConnection"];
     options.UseSqlServer(connection);
 });
 builder.Services.AddTransient<IDocumentsRepository, DocumentsRepository>();
-builder.Services.AddCustomService();
+builder.Services.AddCustomService(builder.Configuration);
 
 var app = builder.Build();
 

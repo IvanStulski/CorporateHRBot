@@ -12,7 +12,7 @@ namespace CorporateHRBot.Services;
 
 public interface IModelEvaluatorToolService
 {
-    Task<ChatClient> GetChatClientByComplexity(string input, CancellationToken token);
+    Task<string> GetDeploymentNameByComplexity(string input, CancellationToken token);
 }
 
 public sealed class ModelEvaluatorToolService : IModelEvaluatorToolService
@@ -24,33 +24,34 @@ public sealed class ModelEvaluatorToolService : IModelEvaluatorToolService
     private readonly AzureOpenAIClient _azureOpenAIClient;
     private readonly IOptions<AIRequestsOptions> _azureOpenAIOptions;
     private readonly ILogger<ModelEvaluatorToolService> _logger;
+    private readonly IResilientChatClientExecutor _resilientChatClientExecutor;
     private readonly IDistributedCache _cache;
 
     public ModelEvaluatorToolService(
         AzureOpenAIClient azureOpenAIClient,
         IOptions<AIRequestsOptions> azureOpenAIOptions,
         ILogger<ModelEvaluatorToolService> logger,
+        IResilientChatClientExecutor resilientChatClientExecutor,
         IDistributedCache cache)
     {
         _azureOpenAIClient = azureOpenAIClient;
         _azureOpenAIOptions = azureOpenAIOptions;
         _logger = logger;
+        _resilientChatClientExecutor = resilientChatClientExecutor;
         _cache = cache;
     }
 
-    public async Task<ChatClient> GetChatClientByComplexity(string input, CancellationToken token)
+    public async Task<string> GetDeploymentNameByComplexity(string input, CancellationToken token)
     {
         var complexity = await GetRequestComplexity(input, token);
         
-        var targetModelName = complexity switch
+        return complexity switch
         {
             Complexity.Low => _azureOpenAIOptions.Value.LowComplexityModel,
             Complexity.Middle => _azureOpenAIOptions.Value.MiddleComplexityModel,
             Complexity.High => _azureOpenAIOptions.Value.HighComplexityModel,
             _ => _azureOpenAIOptions.Value.LowComplexityModel
         };
-
-        return _azureOpenAIClient.GetChatClient(targetModelName);
     }
 
     private async Task<Complexity> GetRequestComplexity(
@@ -122,7 +123,8 @@ public sealed class ModelEvaluatorToolService : IModelEvaluatorToolService
 
         try
         {
-            var response = await chatClient.CompleteChatAsync(
+            var response = await _resilientChatClientExecutor.CompleteChatAsync(
+                _azureOpenAIOptions.Value.BaseEvaluateModel,
                 conversation,
                 options,
                 cancellationToken: cancellationToken);
@@ -225,7 +227,8 @@ public sealed class ModelEvaluatorToolService : IModelEvaluatorToolService
 
         try
         {
-            var response = await chatClient.CompleteChatAsync(
+            var response = await _resilientChatClientExecutor.CompleteChatAsync(
+                _azureOpenAIOptions.Value.BaseEvaluateModel,
                 messages,
                 options,
                 cancellationToken: cancellationToken);
