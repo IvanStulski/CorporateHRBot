@@ -22,7 +22,7 @@ Caching: Redis (StackExchange.Redis)
 AI & Embeddings: Azure OpenAI / Azure AI Foundry (gpt-4.1-mini, gpt-4.1-nano, text-embedding-3-small)
 Resilience: Polly
 Logging: Serilog (Console & File sinks with daily rolling)
-Testing: xUnit, Moq, FluentAssertions, SQLite In-Memory
+Testing: NUnit, Moq, FluentAssertions, SQLite In-Memory
 📂 Project Structure
 TEXT
 
@@ -43,7 +43,7 @@ CorporateHRBot/
 └── Program.cs              # Entry point, pipeline configuration, and middleware setup
 🚀 Quick Start (Local Development)
 Prerequisites
-.NET 9 SDK installed
+.NET 11 SDK installed
 Running SQL Server (LocalDB, SQL Server Express, or Developer Edition)
 Running Redis (via Docker)
 1. Clone the Repository
